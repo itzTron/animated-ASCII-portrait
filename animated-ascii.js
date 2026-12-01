@@ -24,8 +24,6 @@
 
   const canvas = document.getElementById("portrait");
   const ctx = canvas.getContext("2d");
-  const cityBackdrop = new Image();
-  if (window.CITY_BACKDROP_SRC) cityBackdrop.src = window.CITY_BACKDROP_SRC;
 
   let settings = window.PORTRAIT_SETTINGS || {};
   let theme = localStorage.getItem("ascii-theme") || "dark"; // "dark" | "paper"
@@ -82,14 +80,14 @@
     // The scene fills the whole window: no bars or frame, the backdrop runs edge to edge.
     stage = { x: 0, y: 0, w: W, h: H };
 
-    // The drone portrait hangs above the shadowed skyline.
+    // Portrait fills the frame height and runs off the bottom edge, like a film close-up.
     const imgAspect = image.width / image.height;
-    const portraitH = W >= H ? stage.h * 0.72 : Math.min(stage.h * 0.64, (stage.w * 0.96) / imgAspect);
+    const portraitH = W >= H ? stage.h * (imgAspect > 1 ? 1.0 : 1.1) : Math.min(stage.h * 0.9, (stage.w * 0.96) / imgAspect);
     rows = clamp(Math.round(portraitH / CHAR_SIZE), 40, 130);   // chunky but detailed characters
     cols = Math.round((rows * imgAspect) / CHAR_ASPECT);
     cellH = portraitH / rows; cellW = cellH * CHAR_ASPECT;
     offsetX = stage.x + (stage.w - cols * cellW) / 2;
-    offsetY = stage.y + stage.h * 0.035;
+    offsetY = W >= H ? stage.y + stage.h * 0.04 : stage.y + (stage.h - rows * cellH) / 2;
     mouseRadius = Math.max(100, stage.h * 0.16);
 
     // Shrink the photo to one pixel per character and read the pixels.
@@ -400,20 +398,7 @@
     mouse.sy += (mouse.y - mouse.sy) * 0.14;
     mouse.presence += ((mouse.active ? 1 : 0) - mouse.presence) * 0.06;
 
-    if (dark && cityBackdrop.naturalWidth) {
-      // Keep the waterfront along the bottom of the frame.
-      const scale = Math.max(S.w / cityBackdrop.naturalWidth, S.h / cityBackdrop.naturalHeight);
-      const backdropWidth = cityBackdrop.naturalWidth * scale;
-      const backdropHeight = cityBackdrop.naturalHeight * scale;
-      const alignment = S.w < S.h ? 0 : 0.5;
-      ctx.globalAlpha = 0.28;
-      ctx.drawImage(cityBackdrop, S.x + (S.w - backdropWidth) * alignment,
-        S.y + (S.h - backdropHeight), backdropWidth, backdropHeight);
-      ctx.globalAlpha = 1;
-      drawFireworkEmbers(t);
-    } else {
-      drawBackdrop(t, motion, dark);
-    }
+    drawBackdrop(t, motion, dark);
 
     // Camera: starts close on the eyes and pulls back during the reveal,
     // then keeps a slow drift and gentle push-in.
@@ -546,25 +531,12 @@
       // Shimmer: a few random characters twinkle each moment.
       if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) glow = Math.max(glow, 0.6);
 
-      if (dark) {
-        const assembly = easeOut(p);
-        const drift = (1 - assembly) * cellH * 8;
-        const droneX = x + Math.cos(cell.seed * Math.PI * 2) * drift;
-        const droneY = y + Math.sin(cell.seed * Math.PI * 2) * drift;
-        const light = 0.52 + 0.48 * cell.lum;
-        ctx.fillStyle = color;
-        ctx.globalAlpha = alpha * light * (0.86 + 0.14 * Math.sin(t * 2 + cell.seed * 12));
-        ctx.beginPath();
-        ctx.arc(droneX, droneY, Math.max(1, cellH * 0.14), 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        if (ch === " ") continue;
-        if (color + alpha !== lastStyle) {
-          ctx.fillStyle = color; ctx.globalAlpha = alpha; lastStyle = color + alpha;
-        }
-        ctx.fillText(ch, x, y);
-        if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
+      if (ch === " ") continue;
+      if (color + alpha !== lastStyle) {
+        ctx.fillStyle = color; ctx.globalAlpha = alpha; lastStyle = color + alpha;
       }
+      ctx.fillText(ch, x, y);
+      if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
     }
 
     // Light overlay for glowing characters: fades smoothly with the glow amount.
@@ -601,82 +573,6 @@
 
     if (dark) drawBloom(W, H);
     drawLens(t, dark);
-    ctx.restore();
-  }
-
-  const embers = Array.from({ length: 42 }, (_, index) => ({
-    x: hash(index, 1),
-    y: hash(index, 2) * 0.44,
-    color: index % 3 ? "#f6b079" : "#f89ad5",
-    phase: hash(index, 3) * Math.PI * 2,
-  }));
-
-  function drawFireworkEmbers(t) {
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    const bursts = [
-      { x: 0.11, y: 0.20, color: "#ffbd64", phase: 0.25, size: 1 },
-      { x: 0.89, y: 0.24, color: "#ff83c2", phase: 1.85, size: 1.1 },
-      { x: 0.23, y: 0.34, color: "#93b7ff", phase: 3.4, size: 0.7 },
-      { x: 0.77, y: 0.15, color: "#ffe39a", phase: 4.55, size: 0.82 },
-    ];
-    const burstRadius = Math.min(stage.w * 0.18, stage.h * 0.26);
-    const launchDuration = 0.95;
-    ctx.lineCap = "round";
-    for (const burst of bursts) {
-      const age = reduceMotion ? 1.7 : (t + burst.phase) % 5.4;
-      if (age > 3.9) continue;
-      const centerX = stage.x + burst.x * stage.w;
-      const centerY = stage.y + burst.y * stage.h;
-      ctx.strokeStyle = burst.color;
-      ctx.shadowColor = burst.color;
-      ctx.shadowBlur = 12;
-      if (age < launchDuration) {
-        const rise = easeOut(age / launchDuration);
-        const groundY = stage.y + stage.h * 0.84;
-        const rocketY = groundY + (centerY - groundY) * rise;
-        ctx.globalAlpha = 0.9;
-        ctx.lineWidth = 2.3;
-        ctx.beginPath();
-        ctx.moveTo(centerX, Math.min(groundY, rocketY + stage.h * 0.065));
-        ctx.lineTo(centerX, rocketY);
-        ctx.stroke();
-        ctx.fillStyle = "#fff7dd";
-        ctx.beginPath();
-        ctx.arc(centerX, rocketY, 2.7, 0, Math.PI * 2);
-        ctx.fill();
-        continue;
-      }
-      const burstAge = age - launchDuration;
-      const spread = 1 - Math.exp(-1.7 * burstAge);
-      const previous = 1 - Math.exp(-1.7 * Math.max(0, burstAge - 0.14));
-      const fade = (1 - burstAge / 2.95) ** 1.25;
-      ctx.lineWidth = 1.35;
-      for (let spark = 0; spark < 132; spark++) {
-        const angle = spark * Math.PI * 2 / 132 + hash(spark, burst.phase) * 0.04;
-        const distance = burstRadius * burst.size *
-          (0.35 + hash(spark, 11) * 0.75);
-        const dx = Math.cos(angle) * distance;
-        const dy = Math.sin(angle) * distance;
-        const gravity = burstAge * burstAge * stage.h * 0.014;
-        ctx.globalAlpha = fade * (0.4 + hash(spark, 7) * 0.6);
-        ctx.beginPath();
-        ctx.moveTo(centerX + dx * previous, centerY + dy * previous + gravity);
-        ctx.lineTo(centerX + dx * spread, centerY + dy * spread + gravity);
-        ctx.stroke();
-      }
-    }
-    ctx.shadowBlur = 0;
-    for (const ember of embers) {
-      const flicker = 0.5 + 0.5 * Math.sin(t * 1.2 + ember.phase);
-      ctx.globalAlpha = (reduceMotion ? 0.18 : 0.06 + 0.23 * flicker);
-      ctx.fillStyle = ember.color;
-      ctx.beginPath();
-      ctx.arc(stage.x + ember.x * stage.w,
-        stage.y + ember.y * stage.h + (reduceMotion ? 0 : t * 2.5) % (stage.h * 0.12),
-        0.8 + flicker * 0.7, 0, Math.PI * 2);
-      ctx.fill();
-    }
     ctx.restore();
   }
 
